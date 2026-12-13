@@ -11,10 +11,7 @@
 ## 界面预览
 
 ### 性能监控（CPU 实时曲线 / 分核视图 / 内存 / 网络）
-![性能监控界面](docs/screenshots/performance.png)
-
-### 进程管理（实时 CPU & 内存热力高亮 / 搜索排序 / 结束任务）
-![进程管理界面](docs/screenshots/processes.png)
+![Uploading Snipaste_2026-12-13_22-22-27.jpg…]()
 
 ## 功能特性
 
