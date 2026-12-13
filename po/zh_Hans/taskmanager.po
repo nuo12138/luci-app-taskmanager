@@ -94,6 +94,15 @@ msgstr "利用率"
 msgid "Speed"
 msgstr "速度"
 
+msgid "Big"
+msgstr "大核"
+
+msgid "Little"
+msgstr "小核"
+
+msgid "Mid"
+msgstr "中核"
+
 msgid "Temperature"
 msgstr "温度"
 

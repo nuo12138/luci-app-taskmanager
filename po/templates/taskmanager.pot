@@ -91,6 +91,15 @@ msgstr ""
 msgid "Speed"
 msgstr ""
 
+msgid "Big"
+msgstr ""
+
+msgid "Little"
+msgstr ""
+
+msgid "Mid"
+msgstr ""
+
 msgid "Temperature"
 msgstr ""
 

@@ -153,25 +153,124 @@ function read_proc_stat() {
 	return { total, cores, ctxt, intr, procs_running, procs_blocked };
 }
 
+function read_time_in_state(path) {
+	let txt = readfile(path);
+	if (!txt)
+		return null;
+	let map = {};
+	let count = 0;
+	for (let line in split(txt, '\n')) {
+		let m = match(trim(line), /^([0-9]+)[ \t]+([0-9]+)$/);
+		if (m) {
+			map[m[1]] = safe_int(m[2]);
+			count++;
+		}
+	}
+	return count > 0 ? map : null;
+}
+
 function read_cpu_frequencies(core_count) {
 	let per_core = [];
+	for (let i = 0; i < core_count; i++)
+		push(per_core, 0);
+
+	let clusters = [];
+	let max_khz = 0;
+	let policies = lsdir('/sys/devices/system/cpu/cpufreq');
+	if (policies) {
+		for (let p in policies) {
+			let pm = match(p, /^policy([0-9]+)$/);
+			if (!pm)
+				continue;
+			let base = '/sys/devices/system/cpu/cpufreq/' + p;
+			let rel_s = read_trimmed(base + '/related_cpus') ?? read_trimmed(base + '/affected_cpus');
+			let cpus = [];
+			if (rel_s) {
+				for (let tok in split(rel_s, /[ \t]+/)) {
+					if (match(tok, /^[0-9]+$/))
+						push(cpus, safe_int(tok));
+				}
+			}
+			let cur_s = read_trimmed(base + '/cpuinfo_cur_freq') ?? read_trimmed(base + '/scaling_cur_freq');
+			let max_s = read_trimmed(base + '/cpuinfo_max_freq') ?? read_trimmed(base + '/scaling_max_freq');
+			let min_s = read_trimmed(base + '/cpuinfo_min_freq') ?? read_trimmed(base + '/scaling_min_freq');
+			let gov = read_trimmed(base + '/scaling_governor') ?? '';
+			let cur = cur_s ? safe_int(cur_s) : 0;
+			let mx = max_s ? safe_int(max_s) : 0;
+			let mn = min_s ? safe_int(min_s) : 0;
+			let tis = read_time_in_state(base + '/stats/time_in_state');
+
+			if (mx > max_khz)
+				max_khz = mx;
+			for (let cid in cpus) {
+				if (cid >= 0 && cid < core_count && cur > 0)
+					per_core[cid] = cur;
+			}
+
+			push(clusters, {
+				id: safe_int(pm[1]),
+				cpus: cpus,
+				role: 'uniform',
+				cur_khz: cur,
+				max_khz: mx,
+				min_khz: mn,
+				governor: gov,
+				time_in_state: tis
+			});
+		}
+	}
+
+	// Sort clusters by policy id ascending
+	for (let i = 0; i < length(clusters); i++) {
+		for (let j = i + 1; j < length(clusters); j++) {
+			if (clusters[j].id < clusters[i].id) {
+				let tmp = clusters[i];
+				clusters[i] = clusters[j];
+				clusters[j] = tmp;
+			}
+		}
+	}
+
+	// Classify big / little / mid clusters when max frequencies differ
+	if (length(clusters) > 1) {
+		let lo_max = clusters[0].max_khz;
+		let hi_max = clusters[0].max_khz;
+		for (let c in clusters) {
+			if (c.max_khz > 0 && (lo_max == 0 || c.max_khz < lo_max))
+				lo_max = c.max_khz;
+			if (c.max_khz > hi_max)
+				hi_max = c.max_khz;
+		}
+		if (hi_max > lo_max && lo_max > 0) {
+			for (let c in clusters) {
+				if (c.max_khz == hi_max)
+					c.role = 'big';
+				else if (c.max_khz == lo_max)
+					c.role = 'little';
+				else
+					c.role = 'mid';
+			}
+		}
+	}
+
+	// Per-core fallback when cpufreq/policy* is missing or incomplete
 	let sum_cur = 0;
 	let cnt_cur = 0;
-	let max_khz = 0;
-
 	for (let i = 0; i < core_count; i++) {
-		let base = sprintf('/sys/devices/system/cpu/cpu%d/cpufreq', i);
-		let cur_s = read_trimmed(base + '/scaling_cur_freq') ?? read_trimmed(base + '/cpuinfo_cur_freq');
-		let max_s = read_trimmed(base + '/cpuinfo_max_freq') ?? read_trimmed(base + '/scaling_max_freq');
-		let cur = cur_s ? safe_int(cur_s) : 0;
-		let mx = max_s ? safe_int(max_s) : 0;
-		push(per_core, cur);
-		if (cur > 0) {
-			sum_cur += cur;
+		if (per_core[i] <= 0) {
+			let base = sprintf('/sys/devices/system/cpu/cpu%d/cpufreq', i);
+			let cur_s = read_trimmed(base + '/cpuinfo_cur_freq') ?? read_trimmed(base + '/scaling_cur_freq');
+			let max_s = read_trimmed(base + '/cpuinfo_max_freq') ?? read_trimmed(base + '/scaling_max_freq');
+			let cur = cur_s ? safe_int(cur_s) : 0;
+			let mx = max_s ? safe_int(max_s) : 0;
+			per_core[i] = cur;
+			if (mx > max_khz)
+				max_khz = mx;
+		}
+		if (per_core[i] > 0) {
+			sum_cur += per_core[i];
 			cnt_cur++;
 		}
-		if (mx > max_khz)
-			max_khz = mx;
 	}
 
 	// Fallback to /proc/cpuinfo "cpu MHz" (e.g., x86 VMs or systems without cpufreq)
@@ -198,7 +297,8 @@ function read_cpu_frequencies(core_count) {
 	return {
 		cur_khz: cnt_cur > 0 ? int(sum_cur / cnt_cur) : 0,
 		max_khz: max_khz,
-		per_core_khz: per_core
+		per_core_khz: per_core,
+		clusters: clusters
 	};
 }
 
@@ -527,6 +627,7 @@ return {
 						freq_cur_khz: freqs.cur_khz,
 						freq_max_khz: freqs.max_khz,
 						per_core_freq_khz: freqs.per_core_khz,
+						clusters: freqs.clusters,
 						temps: temps
 					},
 					cpu: {

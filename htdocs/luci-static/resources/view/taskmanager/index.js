@@ -36,6 +36,133 @@ function formatFreq(khz) {
 	return Math.round(khz / 1000) + ' MHz';
 }
 
+function formatFreqShort(khz) {
+	if (!khz || khz <= 0) return '--';
+	if (khz >= 1000000) return (khz / 1000000).toFixed(2) + 'G';
+	return Math.round(khz / 1000) + 'M';
+}
+
+function formatCpuRange(cpus) {
+	if (!cpus || !cpus.length) return '';
+	if (cpus.length === 1) return String(cpus[0]);
+	var sorted = cpus.slice().sort(function(a, b) { return a - b; });
+	var contiguous = true;
+	for (var i = 1; i < sorted.length; i++) {
+		if (sorted[i] !== sorted[i - 1] + 1) {
+			contiguous = false;
+			break;
+		}
+	}
+	return contiguous ? (sorted[0] + '-' + sorted[sorted.length - 1]) : sorted.join(',');
+}
+
+function clusterRoleText(role) {
+	if (role === 'big') return _('Big');
+	if (role === 'little') return _('Little');
+	if (role === 'mid') return _('Mid');
+	return _('CPU');
+}
+
+function computeClusterTelemetry(prevClusters, curClusters) {
+	var list = Array.isArray(curClusters) ? curClusters : [];
+	var prevMap = {};
+	if (Array.isArray(prevClusters)) {
+		for (var p = 0; p < prevClusters.length; p++)
+			prevMap[prevClusters[p].id] = prevClusters[p];
+	}
+
+	var coreFreqMap = {};
+	var coreRoleMap = {};
+	var isHetero = false;
+	var enriched = [];
+
+	for (var i = 0; i < list.length; i++) {
+		var c = list[i];
+		var pc = prevMap[c.id];
+		var effKhz = c.cur_khz || 0;
+		var peakKhz = effKhz;
+		var weighted = false;
+
+		if (c.time_in_state && pc && pc.time_in_state) {
+			var sumW = 0;
+			var sumT = 0;
+			var maxF = 0;
+			var keys = Object.keys(c.time_in_state);
+			for (var k = 0; k < keys.length; k++) {
+				var fStr = keys[k];
+				var dt = Math.max(0, (c.time_in_state[fStr] || 0) - (pc.time_in_state[fStr] || 0));
+				if (dt > 0) {
+					var fVal = Number(fStr);
+					sumW += fVal * dt;
+					sumT += dt;
+					if (fVal > maxF) maxF = fVal;
+				}
+			}
+			if (sumT > 0) {
+				effKhz = Math.round(sumW / sumT);
+				peakKhz = maxF;
+				weighted = true;
+			}
+		}
+
+		if (c.role === 'big' || c.role === 'little' || c.role === 'mid')
+			isHetero = true;
+
+		var cpus = c.cpus || [];
+		for (var j = 0; j < cpus.length; j++) {
+			coreFreqMap[cpus[j]] = effKhz;
+			coreRoleMap[cpus[j]] = c.role;
+		}
+
+		enriched.push({
+			id: c.id,
+			cpus: cpus,
+			role: c.role || 'uniform',
+			cur_khz: c.cur_khz || 0,
+			eff_khz: effKhz,
+			peak_khz: peakKhz,
+			max_khz: c.max_khz || 0,
+			min_khz: c.min_khz || 0,
+			governor: c.governor || '',
+			weighted: weighted
+		});
+	}
+
+	// Display order: big -> mid -> little -> uniform (by max_khz desc)
+	var rank = { big: 0, mid: 1, little: 2, uniform: 3 };
+	enriched.sort(function(a, b) {
+		var ra = rank[a.role] != null ? rank[a.role] : 3;
+		var rb = rank[b.role] != null ? rank[b.role] : 3;
+		if (ra !== rb) return ra - rb;
+		return (b.max_khz || 0) - (a.max_khz || 0);
+	});
+
+	return {
+		clusters: enriched,
+		isHetero: isHetero,
+		coreFreqMap: coreFreqMap,
+		coreRoleMap: coreRoleMap
+	};
+}
+
+function pickCpuTemp(temps) {
+	if (!Array.isArray(temps) || temps.length === 0)
+		return null;
+	var bestCpu = null;
+	var hottest = temps[0];
+	for (var i = 0; i < temps.length; i++) {
+		var t = temps[i];
+		if (t.temp_c > hottest.temp_c)
+			hottest = t;
+		var lbl = (t.label || '').toLowerCase();
+		if (/cpu|soc|core|pkg|k10|zen|die/.test(lbl) && !/gpu/.test(lbl)) {
+			if (!bestCpu || t.temp_c > bestCpu.temp_c)
+				bestCpu = t;
+		}
+	}
+	return bestCpu || hottest;
+}
+
 function formatBytesKB(kb) {
 	if (kb == null || isNaN(kb)) return '--';
 	if (kb >= 1048576) return (kb / 1048576).toFixed(2) + ' GB';
@@ -180,6 +307,7 @@ return view.extend({
 			latestStats: null,
 			latestCpuDelta: { total: 0, user: 0, kernel: 0, sys: 0, iowait: 0, irq: 0 },
 			latestCoreDeltas: [],
+			latestClusters: { clusters: [], isHetero: false, coreFreqMap: {}, coreRoleMap: {} },
 			latestRates: { intr: 0, ctxt: 0 },
 
 			cpuHistory: [],             // [{ total, kernel, user, iowait, irq }]
@@ -249,6 +377,11 @@ return view.extend({
 			}
 		}
 		st.latestCoreDeltas = coreDeltas;
+
+		// Cluster time-weighted frequencies (big.LITTLE aware)
+		var prevClusters = (prev && prev.cpu_info) ? prev.cpu_info.clusters : null;
+		var curClusters = (data.cpu_info) ? data.cpu_info.clusters : null;
+		st.latestClusters = computeClusterTelemetry(prevClusters, curClusters);
 
 		if (prev) {
 			st.tickCount++;
@@ -520,6 +653,25 @@ return view.extend({
 		ctx.restore();
 	},
 
+	formatCpuSidebarSub: function() {
+		var st = this.state;
+		var ci = (st.latestStats && st.latestStats.cpu_info) ? st.latestStats.cpu_info : {};
+		var ct = st.latestClusters;
+		var pct = Math.round(st.latestCpuDelta.total) + '%';
+		if (ct && ct.isHetero && ct.clusters.length >= 2) {
+			var parts = [];
+			for (var i = 0; i < ct.clusters.length; i++) {
+				var c = ct.clusters[i];
+				parts.push(clusterRoleText(c.role) + ' ' + formatFreqShort(c.eff_khz));
+			}
+			return pct + ' · ' + parts.join(' / ');
+		}
+		var freq = (ct && ct.clusters.length === 1 && ct.clusters[0].eff_khz > 0)
+			? ct.clusters[0].eff_khz
+			: ci.freq_cur_khz;
+		return pct + '  ' + formatFreq(freq);
+	},
+
 	buildSidebar: function() {
 		var self = this;
 		var st = this.state;
@@ -566,7 +718,7 @@ return view.extend({
 
 		cards.push(makeCard(
 			'cpu', 'cpu', _('CPU'),
-			Math.round(st.latestCpuDelta.total) + '%  ' + formatFreq(ci.freq_cur_khz)
+			this.formatCpuSidebarSub()
 		));
 		cards.push(makeCard(
 			'processes', 'proc', _('Processes'),
@@ -638,7 +790,7 @@ return view.extend({
 			if (el) el.textContent = text;
 		}.bind(this);
 
-		setSub('cpu', Math.round(st.latestCpuDelta.total) + '%  ' + formatFreq(ci.freq_cur_khz));
+		setSub('cpu', this.formatCpuSidebarSub());
 		setSub('processes', (data.procs_total || 0) + ' · ' + (data.threads_total || 0) + 'T');
 		setSub('memory', formatBytesKB(memUsedKb) + ' / ' + formatBytesKB(mem.total_kb) + ' (' + memPct + '%)');
 
@@ -828,12 +980,23 @@ return view.extend({
 			} else {
 				var tiles = [];
 				var coreCount = ci.cores || 1;
+				var ct = st.latestClusters || { isHetero: false, coreRoleMap: {} };
+				var gridCls = 'tm-cores-grid';
+				if (coreCount === 6) gridCls += ' tm-cores-3';
+				else if (coreCount === 4) gridCls += ' tm-cores-2';
+				else if (coreCount === 8) gridCls += ' tm-cores-4';
+
 				for (var c = 0; c < coreCount; c++) {
 					var cc = E('canvas', { 'class': 'tm-main-canvas' });
 					this._coreCanvases.push(cc);
+					var role = ct.coreRoleMap ? ct.coreRoleMap[c] : null;
+					var leftChildren = [ E('strong', {}, 'CPU ' + c) ];
+					if (ct.isHetero && (role === 'big' || role === 'little' || role === 'mid')) {
+						leftChildren.push(E('span', { 'class': 'tm-core-role ' + role }, clusterRoleText(role)));
+					}
 					tiles.push(E('div', { 'class': 'tm-core-tile' }, [
 						E('div', { 'class': 'tm-core-tile-head' }, [
-							E('strong', {}, 'CPU ' + c),
+							E('span', { 'class': 'tm-core-title-group' }, leftChildren),
 							E('span', { 'id': 'tm-core-lbl-' + c }, '0%')
 						]),
 						E('div', { 'class': 'tm-core-canvas-box' }, [ cc ])
@@ -844,7 +1007,7 @@ return view.extend({
 						E('span', {}, _('% Utilization per logical processor')),
 						E('span', { 'id': 'tm-cpu-window-lbl' }, this.getWindowLabel())
 					]),
-					E('div', { 'class': 'tm-cores-grid' }, tiles)
+					E('div', { 'class': gridCls }, tiles)
 				]);
 			}
 
@@ -916,29 +1079,46 @@ return view.extend({
 							E('span', { 'class': 'tm-kpi-value sm', 'id': 'tm-kpi-ctxt' }, '--')
 						])
 					]),
-					E('div', { 'class': 'tm-specs-table' }, [
-						E('div', { 'class': 'tm-spec-row' }, [
-							E('span', { 'class': 'tm-spec-key' }, _('Max speed:')),
-							E('span', { 'class': 'tm-spec-val', 'id': 'tm-spec-max' }, formatFreq(ci.freq_max_khz))
-						]),
-						E('div', { 'class': 'tm-spec-row' }, [
-							E('span', { 'class': 'tm-spec-key' }, _('Logical processors:')),
-							E('span', { 'class': 'tm-spec-val' }, String(ci.cores || 1))
-						]),
-						E('div', { 'class': 'tm-spec-row' }, [
-							E('span', { 'class': 'tm-spec-key' }, _('Architecture:')),
-							E('span', { 'class': 'tm-spec-val' }, ci.arch || '--')
-						]),
-						E('div', { 'class': 'tm-spec-row' }, [
-							E('span', { 'class': 'tm-spec-key' }, _('Kernel:')),
-							E('span', { 'class': 'tm-spec-val' }, ci.kernel || '--')
-						]),
-						E('div', { 'class': 'tm-spec-row' }, [
-							E('span', { 'class': 'tm-spec-key' }, _('Running / Blocked:')),
-							E('span', { 'class': 'tm-spec-val', 'id': 'tm-spec-runq' }, '--')
-						]),
-						breakdown
-					])
+					E('div', { 'class': 'tm-specs-table' }, (function() {
+						var specRows = [];
+						var ctSpec = st.latestClusters;
+						if (ctSpec && ctSpec.isHetero && ctSpec.clusters.length > 1) {
+							for (var sc = 0; sc < ctSpec.clusters.length; sc++) {
+								var cl = ctSpec.clusters[sc];
+								var rng = formatCpuRange(cl.cpus);
+								var keyTxt = clusterRoleText(cl.role) + (rng ? (' (CPU ' + rng + '):') : ':');
+								specRows.push(E('div', { 'class': 'tm-spec-row' }, [
+									E('span', { 'class': 'tm-spec-key' }, keyTxt),
+									E('span', { 'class': 'tm-spec-val', 'id': 'tm-cluster-spec-' + cl.id }, '--')
+								]));
+							}
+						} else {
+							specRows.push(E('div', { 'class': 'tm-spec-row' }, [
+								E('span', { 'class': 'tm-spec-key' }, _('Max speed:')),
+								E('span', { 'class': 'tm-spec-val', 'id': 'tm-spec-max' }, formatFreq(ci.freq_max_khz))
+							]));
+						}
+						specRows.push(
+							E('div', { 'class': 'tm-spec-row' }, [
+								E('span', { 'class': 'tm-spec-key' }, _('Logical processors:')),
+								E('span', { 'class': 'tm-spec-val' }, String(ci.cores || 1))
+							]),
+							E('div', { 'class': 'tm-spec-row' }, [
+								E('span', { 'class': 'tm-spec-key' }, _('Architecture:')),
+								E('span', { 'class': 'tm-spec-val' }, ci.arch || '--')
+							]),
+							E('div', { 'class': 'tm-spec-row' }, [
+								E('span', { 'class': 'tm-spec-key' }, _('Kernel:')),
+								E('span', { 'class': 'tm-spec-val' }, ci.kernel || '--')
+							]),
+							E('div', { 'class': 'tm-spec-row' }, [
+								E('span', { 'class': 'tm-spec-key' }, _('Running / Blocked:')),
+								E('span', { 'class': 'tm-spec-val', 'id': 'tm-spec-runq' }, '--')
+							]),
+							breakdown
+						);
+						return specRows;
+					})())
 				])
 			]);
 		} else if (st.resource === 'memory') {
@@ -1204,14 +1384,47 @@ return view.extend({
 		if (st.resource === 'cpu') {
 			var d = st.latestCpuDelta;
 			var ci = data.cpu_info || {};
+			var ct = st.latestClusters || { clusters: [], isHetero: false, coreFreqMap: {} };
 			setText('tm-kpi-util', Math.round(d.total) + '%');
-			setText('tm-kpi-speed', formatFreq(ci.freq_cur_khz));
+
+			var speedEl = document.getElementById('tm-kpi-speed');
+			if (speedEl) {
+				if (ct.isHetero && ct.clusters.length > 1) {
+					var lines = [];
+					for (var ciIdx = 0; ciIdx < ct.clusters.length; ciIdx++) {
+						var clItem = ct.clusters[ciIdx];
+						lines.push(E('div', { 'class': 'tm-speed-cluster-line' }, [
+							E('span', { 'class': 'tm-core-role ' + clItem.role }, clusterRoleText(clItem.role)),
+							E('span', { 'class': 'tm-speed-cluster-val' }, formatFreq(clItem.eff_khz))
+						]));
+					}
+					dom.content(speedEl, lines);
+				} else {
+					var singleKhz = (ct.clusters.length === 1 && ct.clusters[0].eff_khz > 0)
+						? ct.clusters[0].eff_khz
+						: ci.freq_cur_khz;
+					speedEl.textContent = formatFreq(singleKhz);
+				}
+			}
+
 			setText('tm-kpi-procs', String(data.procs_total || 0));
 			setText('tm-kpi-threads', String(data.threads_total || 0));
 			setText('tm-kpi-uptime', formatUptime(data.uptime));
 			setText('tm-kpi-intr', formatRate(st.latestRates.intr));
 			setText('tm-kpi-ctxt', formatRate(st.latestRates.ctxt));
-			setText('tm-spec-max', formatFreq(ci.freq_max_khz));
+
+			if (ct.isHetero && ct.clusters.length > 1) {
+				for (var sp = 0; sp < ct.clusters.length; sp++) {
+					var cObj = ct.clusters[sp];
+					var govStr = cObj.governor ? (' · ' + cObj.governor) : '';
+					setText('tm-cluster-spec-' + cObj.id,
+						formatFreq(cObj.eff_khz) + ' / ' + formatFreq(cObj.max_khz) + govStr);
+				}
+			} else {
+				var gov0 = (ct.clusters.length === 1 && ct.clusters[0].governor) ? (' · ' + ct.clusters[0].governor) : '';
+				setText('tm-spec-max', formatFreq(ci.freq_max_khz) + gov0);
+			}
+
 			setText('tm-spec-runq', (data.procs_running || 0) + ' / ' + (data.procs_blocked || 0));
 			setText('tm-cpu-window-lbl', this.getWindowLabel());
 
@@ -1219,15 +1432,8 @@ return view.extend({
 				setText('tm-kpi-load', data.loadavg.map(function(v) { return Number(v).toFixed(2); }).join('  '));
 			}
 
-			if (ci.temps && ci.temps.length > 0) {
-				var hottest = ci.temps[0];
-				for (var t = 1; t < ci.temps.length; t++) {
-					if (ci.temps[t].temp_c > hottest.temp_c) hottest = ci.temps[t];
-				}
-				setText('tm-kpi-temp', hottest.temp_c.toFixed(1) + ' °C');
-			} else {
-				setText('tm-kpi-temp', '--');
-			}
+			var cpuTemp = pickCpuTemp(ci.temps);
+			setText('tm-kpi-temp', cpuTemp ? (cpuTemp.temp_c.toFixed(1) + ' °C') : '--');
 
 			// Breakdown bar
 			var uEl = document.getElementById('tm-bd-user');
@@ -1242,11 +1448,12 @@ return view.extend({
 				'U ' + d.user.toFixed(1) + '% · K ' + d.kernel.toFixed(1) + '% · IO ' + d.iowait.toFixed(1) + '%'
 			);
 
-			// Core tile headers
+			// Core tile headers (prefer time-weighted cluster frequency per core)
 			if (st.cpuViewMode === 'cores') {
 				var freqs = ci.per_core_freq_khz || [];
 				for (var c = 0; c < st.latestCoreDeltas.length; c++) {
-					var fTxt = freqs[c] ? ' · ' + formatFreq(freqs[c]) : '';
+					var cf = (ct.coreFreqMap && ct.coreFreqMap[c] > 0) ? ct.coreFreqMap[c] : freqs[c];
+					var fTxt = cf ? ' · ' + formatFreq(cf) : '';
 					setText('tm-core-lbl-' + c, Math.round(st.latestCoreDeltas[c].total) + '%' + fTxt);
 				}
 			}
