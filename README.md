@@ -11,7 +11,8 @@
 ## 界面预览
 
 ### 性能监控（CPU 实时曲线 / 分核视图 / 内存 / 网络）
-![Uploading Snipaste_2026-12-13_22-22-27.jpg…]()
+<img width="3312" height="1500" alt="Snipaste_2026-12-13_22-22-27" src="https://github.com/user-attachments/assets/de920b82-2e7d-49ac-926f-4e7f630a1651" />
+
 
 ## 功能特性
 
