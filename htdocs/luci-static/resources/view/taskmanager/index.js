@@ -168,8 +168,7 @@ return view.extend({
 
 	initState: function() {
 		this.state = {
-			tab: 'performance',         // 'performance' | 'processes'
-			resource: 'cpu',            // 'cpu' | 'memory' | 'net:<iface>'
+			resource: 'cpu',            // 'cpu' | 'processes' | 'memory' | 'net:<iface>'
 			cpuViewMode: 'overall',     // 'overall' | 'cores'
 			showKernel: true,
 			intervalSec: 1,             // 0.5 | 1 | 2 | 0 (paused)
@@ -537,22 +536,26 @@ return view.extend({
 		this._sidebarSubEls = {};
 		this._sidebarCanvasEls = {};
 
-		var makeCard = function(key, cls, title, subText) {
-			var canvas = E('canvas', { 'class': 'tm-mini-canvas', 'data-key': key });
+		var makeCard = function(key, cls, title, subText, iconEl) {
+			var visual;
+			if (iconEl) {
+				visual = E('div', { 'class': 'tm-mini-canvas-wrap ' + cls + ' tm-mini-icon' }, [ iconEl ]);
+			} else {
+				var canvas = E('canvas', { 'class': 'tm-mini-canvas', 'data-key': key });
+				self._sidebarCanvasEls[key] = canvas;
+				visual = E('div', { 'class': 'tm-mini-canvas-wrap ' + cls }, [ canvas ]);
+			}
 			var subEl = E('div', { 'class': 'tm-res-sub' }, subText);
-			self._sidebarCanvasEls[key] = canvas;
 			self._sidebarSubEls[key] = subEl;
 			var btn = E('button', {
 				'type': 'button',
 				'class': 'tm-res-card' + (st.resource === key ? ' active' : ''),
+				'data-key': key,
 				'click': function() {
-					st.resource = key;
-					st.hoverIndex = -1;
-					self.renderDetailPanel();
-					self.updateSidebarActive();
+					self.selectResource(key);
 				}
 			}, [
-				E('div', { 'class': 'tm-mini-canvas-wrap ' + cls }, [ canvas ]),
+				visual,
 				E('div', { 'class': 'tm-res-meta' }, [
 					E('div', { 'class': 'tm-res-name' }, title),
 					subEl
@@ -564,6 +567,11 @@ return view.extend({
 		cards.push(makeCard(
 			'cpu', 'cpu', _('CPU'),
 			Math.round(st.latestCpuDelta.total) + '%  ' + formatFreq(ci.freq_cur_khz)
+		));
+		cards.push(makeCard(
+			'processes', 'proc', _('Processes'),
+			(data.procs_total || 0) + ' · ' + (data.threads_total || 0) + 'T',
+			svgEl([ 'M4 6h16', 'M4 12h16', 'M4 18h10' ])
 		));
 		cards.push(makeCard(
 			'memory', 'mem', _('Memory'),
@@ -583,13 +591,32 @@ return view.extend({
 		this._sidebarIfacesKey = st.netOrder.join(',');
 	},
 
+	selectResource: function(key) {
+		var st = this.state;
+		st.resource = key;
+		st.hoverIndex = -1;
+		this.updateSidebarActive();
+
+		var isProc = (key === 'processes');
+		if (this._detailEl)
+			this._detailEl.style.display = isProc ? 'none' : 'flex';
+		if (this._procViewEl)
+			this._procViewEl.style.display = isProc ? 'flex' : 'none';
+
+		if (isProc) {
+			this.renderProcessesTable();
+			this.pollNow();
+		} else {
+			this.renderDetailPanel();
+		}
+	},
+
 	updateSidebarActive: function() {
 		if (!this._sidebarEl) return;
 		var st = this.state;
 		var items = this._sidebarEl.querySelectorAll('.tm-res-card');
 		for (var i = 0; i < items.length; i++) {
-			var canvas = items[i].querySelector('.tm-mini-canvas');
-			var key = canvas ? canvas.getAttribute('data-key') : '';
+			var key = items[i].getAttribute('data-key') || '';
 			items[i].classList.toggle('active', key === st.resource);
 		}
 	},
@@ -612,6 +639,7 @@ return view.extend({
 		}.bind(this);
 
 		setSub('cpu', Math.round(st.latestCpuDelta.total) + '%  ' + formatFreq(ci.freq_cur_khz));
+		setSub('processes', (data.procs_total || 0) + ' · ' + (data.threads_total || 0) + 'T');
 		setSub('memory', formatBytesKB(memUsedKb) + ' / ' + formatBytesKB(mem.total_kb) + ' (' + memPct + '%)');
 
 		var root = this._root;
@@ -1098,7 +1126,7 @@ return view.extend({
 	paintDetailCharts: function() {
 		var st = this.state;
 		var root = this._root;
-		if (!root || st.tab !== 'performance') return;
+		if (!root || st.resource === 'processes') return;
 
 		if (st.resource === 'cpu') {
 			var cStroke = getCssVar(root, '--tm-cpu', '#117dbb');
@@ -1166,7 +1194,7 @@ return view.extend({
 	updateDetailData: function() {
 		var st = this.state;
 		var data = st.latestStats;
-		if (!data || st.tab !== 'performance') return;
+		if (!data || st.resource === 'processes') return;
 
 		var setText = function(id, txt) {
 			var el = document.getElementById(id);
@@ -1452,33 +1480,13 @@ return view.extend({
 		return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 	},
 
-	switchTab: function(tab) {
-		this.state.tab = tab;
-		if (this._perfViewEl)
-			this._perfViewEl.style.display = (tab === 'performance') ? 'flex' : 'none';
-		if (this._procViewEl)
-			this._procViewEl.style.display = (tab === 'processes') ? 'flex' : 'none';
-
-		if (this._navPerfBtn)
-			this._navPerfBtn.classList.toggle('active', tab === 'performance');
-		if (this._navProcBtn)
-			this._navProcBtn.classList.toggle('active', tab === 'processes');
-
-		if (tab === 'performance') {
-			this.updateSidebarData();
-			this.updateDetailData();
-		} else {
-			this.pollNow();
-		}
-	},
-
 	pollNow: function() {
 		var self = this;
 		if (this._pollingBusy) return Promise.resolve();
 		this._pollingBusy = true;
 
 		var tasks = [ callStats() ];
-		if (this.state.tab === 'processes')
+		if (this.state.resource === 'processes')
 			tasks.push(callProcesses());
 
 		return Promise.all(tasks).then(function(results) {
@@ -1486,11 +1494,11 @@ return view.extend({
 			if (results[1])
 				self.ingestProcesses(results[1]);
 
-			if (self.state.tab === 'performance') {
-				self.updateSidebarData();
-				self.updateDetailData();
-			} else {
+			self.updateSidebarData();
+			if (self.state.resource === 'processes') {
 				self.renderProcessesTable();
+			} else {
+				self.updateDetailData();
 			}
 		}).catch(function() {
 			// Ignore transient poll errors
@@ -1568,7 +1576,7 @@ return view.extend({
 					self._root.setAttribute('data-tm-theme', st.theme);
 				self.updateSidebarData();
 				self.paintDetailCharts();
-				if (st.tab === 'processes')
+				if (st.resource === 'processes')
 					self.renderProcessesTable();
 			}
 		}, [
@@ -1577,32 +1585,9 @@ return view.extend({
 			E('option', { 'value': 'dark' }, _('Theme: Dark'))
 		]);
 
-		// Navigation rail buttons
-		this._navPerfBtn = E('button', {
-			'type': 'button',
-			'class': 'tm-nav-item active',
-			'click': function() { self.switchTab('performance'); }
-		}, [
-			svgEl([ 'M3 12h4l3-7 4 14 3-7h4' ]),
-			E('span', {}, _('Performance'))
-		]);
-
-		this._navProcBtn = E('button', {
-			'type': 'button',
-			'class': 'tm-nav-item',
-			'click': function() { self.switchTab('processes'); }
-		}, [
-			svgEl([ 'M4 6h16', 'M4 12h16', 'M4 18h16' ]),
-			E('span', {}, _('Processes'))
-		]);
-
-		// Performance tab DOM
+		// Unified sidebar + detail DOM
 		this._sidebarEl = E('div', { 'class': 'tm-sidebar' });
 		this._detailEl = E('div', { 'class': 'tm-detail' });
-		this._perfViewEl = E('div', { 'class': 'tm-perf-layout' }, [
-			this._sidebarEl,
-			this._detailEl
-		]);
 
 		// Processes tab DOM
 		var makeTh = function(label, sortKey, isNum, extraCls) {
@@ -1699,17 +1684,9 @@ return view.extend({
 				])
 			]),
 			E('div', { 'class': 'tm-shell' }, [
-				E('nav', { 'class': 'tm-nav-rail' }, [
-					this._navPerfBtn,
-					this._navProcBtn,
-					E('div', { 'class': 'tm-nav-spacer' }),
-					E('div', { 'class': 'tm-nav-footer' }, [
-						E('div', {}, 'OpenWrt 24.10'),
-						E('div', {}, ci.kernel ? ('Linux ' + ci.kernel) : '')
-					])
-				]),
+				this._sidebarEl,
 				E('div', { 'class': 'tm-workspace' }, [
-					this._perfViewEl,
+					this._detailEl,
 					this._procViewEl
 				])
 			])
