@@ -665,9 +665,9 @@ return view.extend({
 
 	attachChartHover: function(boxEl, canvasEl, tooltipEl, getHoverHtml) {
 		var self = this;
-		boxEl.addEventListener('mousemove', function(ev) {
+		var showAt = function(clientX, clientY) {
 			var rect = canvasEl.getBoundingClientRect();
-			var x = ev.clientX - rect.left;
+			var x = clientX - rect.left;
 			var historyLen = self.getActiveHistoryLen();
 			if (historyLen <= 0 || rect.width <= 0) {
 				tooltipEl.style.display = 'none';
@@ -686,16 +686,30 @@ return view.extend({
 			tooltipEl.innerHTML = getHoverHtml(idx, historyLen);
 			tooltipEl.style.display = 'block';
 			var tx = Math.min(rect.width - tooltipEl.offsetWidth - 8, Math.max(8, x + 12));
-			var ty = Math.max(8, ev.clientY - rect.top - tooltipEl.offsetHeight - 8);
+			var ty = Math.max(8, clientY - rect.top - tooltipEl.offsetHeight - 8);
 			tooltipEl.style.left = tx + 'px';
 			tooltipEl.style.top = ty + 'px';
 			self.paintDetailCharts();
-		});
-		boxEl.addEventListener('mouseleave', function() {
+		};
+		var hide = function() {
 			self.state.hoverIndex = -1;
 			tooltipEl.style.display = 'none';
 			self.paintDetailCharts();
+		};
+
+		boxEl.addEventListener('mousemove', function(ev) {
+			showAt(ev.clientX, ev.clientY);
 		});
+		boxEl.addEventListener('mouseleave', hide);
+		boxEl.addEventListener('touchstart', function(ev) {
+			if (ev.touches && ev.touches.length > 0)
+				showAt(ev.touches[0].clientX, ev.touches[0].clientY);
+		}, { passive: true });
+		boxEl.addEventListener('touchmove', function(ev) {
+			if (ev.touches && ev.touches.length > 0)
+				showAt(ev.touches[0].clientX, ev.touches[0].clientY);
+		}, { passive: true });
+		boxEl.addEventListener('touchend', hide);
 	},
 
 	getActiveHistoryLen: function() {
@@ -1366,8 +1380,8 @@ return view.extend({
 						E('div', { 'class': 'tm-proc-name-cell', 'title': p.cmdline }, p.name)
 					]),
 					E('td', { 'class': 'num' }, String(p.pid)),
-					E('td', {}, p.user || '--'),
-					E('td', {}, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
+					E('td', { 'class': 'tm-col-user' }, p.user || '--'),
+					E('td', { 'class': 'tm-col-state' }, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
 					E('td', {
 						'class': 'num',
 						'style': heatBg(p.cpu_pct, isDark) ? ('background:' + heatBg(p.cpu_pct, isDark)) : ''
@@ -1376,8 +1390,8 @@ return view.extend({
 						'class': 'num',
 						'style': heatBg(p.mem_pct, isDark) ? ('background:' + heatBg(p.mem_pct, isDark)) : ''
 					}, formatBytesKB(p.rss_kb)),
-					E('td', { 'class': 'num' }, String(p.threads)),
-					E('td', { 'class': 'num' }, 'CPU ' + p.cpu_last)
+					E('td', { 'class': 'num tm-col-threads' }, String(p.threads)),
+					E('td', { 'class': 'num tm-col-core' }, 'CPU ' + p.cpu_last)
 				]));
 			})(filtered[i]);
 		}
@@ -1408,7 +1422,13 @@ return view.extend({
 		var termBtn = document.getElementById('tm-btn-term');
 		var killBtn = document.getElementById('tm-btn-kill');
 		if (selectedObj) {
-			if (cmdEl) cmdEl.textContent = 'PID ' + selectedObj.pid + ' (PPID ' + selectedObj.ppid + '): ' + selectedObj.cmdline;
+			if (cmdEl) {
+				cmdEl.textContent = 'PID ' + selectedObj.pid
+					+ ' · ' + (selectedObj.user || '--')
+					+ ' · ' + (stateLabels[selectedObj.state] || selectedObj.state)
+					+ ' · ' + selectedObj.threads + 'T · CPU ' + selectedObj.cpu_last
+					+ ' — ' + selectedObj.cmdline;
+			}
 			if (termBtn) {
 				termBtn.disabled = (selectedObj.pid <= 1);
 				termBtn.onclick = function() { self.confirmKill(selectedObj, 15); };
@@ -1585,9 +1605,10 @@ return view.extend({
 		]);
 
 		// Processes tab DOM
-		var makeTh = function(label, sortKey, isNum) {
+		var makeTh = function(label, sortKey, isNum, extraCls) {
+			var cls = (isNum ? 'num' : '') + (extraCls ? (' ' + extraCls) : '');
 			return E('th', {
-				'class': isNum ? 'num' : '',
+				'class': cls.trim(),
 				'data-sort': sortKey,
 				'click': function() {
 					if (st.sortBy === sortKey)
@@ -1638,12 +1659,12 @@ return view.extend({
 						E('tr', {}, [
 							makeTh(_('Name'), 'name', false),
 							makeTh(_('PID'), 'pid', true),
-							makeTh(_('User'), 'user', false),
-							makeTh(_('Status'), 'state', false),
+							makeTh(_('User'), 'user', false, 'tm-col-user'),
+							makeTh(_('Status'), 'state', false, 'tm-col-state'),
 							makeTh(_('CPU'), 'cpu', true),
 							makeTh(_('Memory'), 'mem', true),
-							makeTh(_('Threads'), 'threads', true),
-							E('th', { 'class': 'num' }, _('Core'))
+							makeTh(_('Threads'), 'threads', true, 'tm-col-threads'),
+							E('th', { 'class': 'num tm-col-core' }, _('Core'))
 						])
 					]),
 					this._procTbody
@@ -1698,10 +1719,14 @@ return view.extend({
 		this.buildSidebar();
 		this.renderDetailPanel();
 
-		window.addEventListener('resize', function() {
+		var onResize = function() {
 			self.updateSidebarData();
 			self.paintDetailCharts();
-		});
+		};
+		window.addEventListener('resize', onResize);
+		if (typeof ResizeObserver === 'function' && this._root) {
+			new ResizeObserver(onResize).observe(this._root);
+		}
 
 		// Take a fast second sample after 350ms so CPU % appears right away, then start 1s polling
 		window.setTimeout(function() {
