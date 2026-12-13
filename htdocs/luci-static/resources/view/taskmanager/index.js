@@ -276,6 +276,37 @@ function heatBg(pct, isDark) {
 		: 'rgba(255, 185, 0, ' + alpha.toFixed(2) + ')';
 }
 
+function loadPrefs() {
+	try {
+		var raw = window.localStorage && window.localStorage.getItem('luci_taskmanager_prefs');
+		return raw ? JSON.parse(raw) : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function savePrefs(patch) {
+	try {
+		if (!window.localStorage) return;
+		var cur = loadPrefs();
+		var keys = Object.keys(patch);
+		for (var i = 0; i < keys.length; i++)
+			cur[keys[i]] = patch[keys[i]];
+		window.localStorage.setItem('luci_taskmanager_prefs', JSON.stringify(cur));
+	} catch (e) {
+		// Ignore storage quota / private mode errors
+	}
+}
+
+function parseRgbLuminance(colorStr) {
+	if (!colorStr) return null;
+	var m = colorStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/);
+	if (!m) return null;
+	var alpha = (m[4] != null) ? parseFloat(m[4]) : 1;
+	if (alpha <= 0.15) return null;
+	return (0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10)) / 255;
+}
+
 return view.extend({
 	handleSaveApply: null,
 	handleSave: null,
@@ -294,12 +325,18 @@ return view.extend({
 	},
 
 	initState: function() {
+		var prefs = loadPrefs();
+		var savedTheme = (prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'auto') ? prefs.theme : 'auto';
+		var savedInterval = (prefs.intervalSec === 0.5 || prefs.intervalSec === 1 || prefs.intervalSec === 2) ? prefs.intervalSec : 1;
+		var savedCpuView = (prefs.cpuViewMode === 'cores') ? 'cores' : 'overall';
+		var savedKernel = (typeof prefs.showKernel === 'boolean') ? prefs.showKernel : true;
+
 		this.state = {
 			resource: 'cpu',            // 'cpu' | 'processes' | 'memory' | 'net:<iface>'
-			cpuViewMode: 'overall',     // 'overall' | 'cores'
-			showKernel: true,
-			intervalSec: 1,             // 0.5 | 1 | 2 | 0 (paused)
-			theme: 'auto',              // 'auto' | 'light' | 'dark'
+			cpuViewMode: savedCpuView,  // 'overall' | 'cores'
+			showKernel: savedKernel,
+			intervalSec: savedInterval, // 0.5 | 1 | 2 | 0 (paused)
+			theme: savedTheme,          // 'auto' | 'light' | 'dark'
 			tickCount: 0,
 			hoverIndex: -1,
 
@@ -930,6 +967,7 @@ return view.extend({
 				'class': 'tm-seg-btn' + (st.cpuViewMode === 'overall' ? ' active' : ''),
 				'click': function() {
 					st.cpuViewMode = 'overall';
+					savePrefs({ cpuViewMode: 'overall' });
 					self.renderDetailPanel();
 				}
 			}, _('Overall utilization'));
@@ -939,6 +977,7 @@ return view.extend({
 				'class': 'tm-seg-btn' + (st.cpuViewMode === 'cores' ? ' active' : ''),
 				'click': function() {
 					st.cpuViewMode = 'cores';
+					savePrefs({ cpuViewMode: 'cores' });
 					self.renderDetailPanel();
 				}
 			}, _('Logical processors') + ' (' + (ci.cores || 1) + ')');
@@ -948,6 +987,7 @@ return view.extend({
 				'checked': st.showKernel ? 'checked' : null,
 				'change': function(ev) {
 					st.showKernel = !!ev.target.checked;
+					savePrefs({ showKernel: st.showKernel });
 					self.paintDetailCharts();
 					self.updateSidebarData();
 				}
@@ -1673,7 +1713,7 @@ return view.extend({
 		var body = document.body;
 		var sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-		// 1. Modern luci-theme-argon (jerrykuku/luci-theme-argon)
+		// 1. Modern luci-theme-argon (jerrykuku/luci-theme-argon >= 2.4 with data-argon-mode)
 		var argonMode = docEl ? docEl.getAttribute('data-argon-mode') : null;
 		if (argonMode === 'dark') return true;
 		if (argonMode === 'light') return false;
@@ -1691,37 +1731,35 @@ return view.extend({
 		if ((docEl && docEl.classList.contains('dark')) || (body && body.classList.contains('dark')))
 			return true;
 
-		// 3. Classic luci-theme-argon (v2.3.x using argon/css/dark.css)
-		var links = document.querySelectorAll('link[rel="stylesheet"]');
-		var hasArgon = false;
-		var darkCssLink = null;
-		for (var i = 0; i < links.length; i++) {
-			var href = (links[i].getAttribute('href') || '').toLowerCase();
-			if (href.indexOf('/argon/') >= 0) hasArgon = true;
-			if (href.indexOf('dark.css') >= 0) darkCssLink = links[i];
-		}
-		if (darkCssLink) {
-			var media = (darkCssLink.getAttribute('media') || '').trim();
-			if (!media || media === 'all' || media === 'screen')
-				return true;
-			if (window.matchMedia)
-				return window.matchMedia(media).matches;
-		} else if (hasArgon) {
-			return false;
-		}
-
-		// 4. Fallback: inspect computed page background luminance (catches any custom dark theme)
-		var probe = document.querySelector('.main-right') || document.getElementById('maincontent') || body;
-		if (probe && window.getComputedStyle) {
-			var bg = getComputedStyle(probe).backgroundColor || '';
-			var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/);
-			if (m && (m[4] == null || parseFloat(m[4]) > 0.2)) {
-				var lum = (0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10)) / 255;
-				if (lum < 0.4) return true;
-				if (lum > 0.65) return false;
+		// 3. Actual rendered host page background & text luminance
+		//    (accurately catches classic Argon v2.3.x inline <style> dark.css, wallpaper/glass, and any custom theme)
+		if (window.getComputedStyle) {
+			var probes = [
+				document.getElementById('maincontent'),
+				document.querySelector('.main-right'),
+				document.querySelector('.main'),
+				body,
+				docEl
+			];
+			for (var p = 0; p < probes.length; p++) {
+				if (!probes[p]) continue;
+				var lum = parseRgbLuminance(getComputedStyle(probes[p]).backgroundColor);
+				if (lum != null) {
+					if (lum < 0.45) return true;
+					if (lum > 0.55) return false;
+				}
+			}
+			// If backgrounds are transparent (e.g. wallpaper mode), infer from body text color
+			if (body) {
+				var txtLum = parseRgbLuminance(getComputedStyle(body).color);
+				if (txtLum != null) {
+					if (txtLum > 0.6) return true;
+					if (txtLum < 0.4) return false;
+				}
 			}
 		}
 
+		// 4. Fallback to OS preference
 		return sysDark;
 	},
 
@@ -1847,12 +1885,14 @@ return view.extend({
 			'class': 'tm-select',
 			'aria-label': _('Update speed'),
 			'change': function(ev) {
-				self.configurePolling(parseFloat(ev.target.value));
+				var val = parseFloat(ev.target.value);
+				if (val > 0) savePrefs({ intervalSec: val });
+				self.configurePolling(val);
 			}
 		}, [
-			E('option', { 'value': '0.5' }, _('High (0.5s)')),
-			E('option', { 'value': '1', 'selected': 'selected' }, _('Normal (1s)')),
-			E('option', { 'value': '2' }, _('Low (2s)')),
+			E('option', { 'value': '0.5', 'selected': st.intervalSec === 0.5 ? 'selected' : null }, _('High (0.5s)')),
+			E('option', { 'value': '1', 'selected': st.intervalSec === 1 ? 'selected' : null }, _('Normal (1s)')),
+			E('option', { 'value': '2', 'selected': st.intervalSec === 2 ? 'selected' : null }, _('Low (2s)')),
 			E('option', { 'value': '0' }, _('Paused'))
 		]);
 
@@ -1861,6 +1901,7 @@ return view.extend({
 			'aria-label': _('Theme'),
 			'change': function(ev) {
 				st.theme = ev.target.value;
+				savePrefs({ theme: st.theme });
 				if (st.theme === 'auto')
 					self._root.removeAttribute('data-tm-theme');
 				else
@@ -1872,9 +1913,9 @@ return view.extend({
 					self.renderProcessesTable();
 			}
 		}, [
-			E('option', { 'value': 'auto', 'selected': 'selected' }, _('Theme: Auto')),
-			E('option', { 'value': 'light' }, _('Theme: Light')),
-			E('option', { 'value': 'dark' }, _('Theme: Dark'))
+			E('option', { 'value': 'auto', 'selected': st.theme === 'auto' ? 'selected' : null }, _('Theme: Auto')),
+			E('option', { 'value': 'light', 'selected': st.theme === 'light' ? 'selected' : null }, _('Theme: Light')),
+			E('option', { 'value': 'dark', 'selected': st.theme === 'dark' ? 'selected' : null }, _('Theme: Dark'))
 		]);
 
 		// Unified sidebar + detail DOM
@@ -1990,7 +2031,9 @@ return view.extend({
 			])
 		]);
 
-		// Sync initial theme with Argon / host LuCI theme & watch for live changes
+		// Sync initial theme (honoring saved preference or Argon / host LuCI theme) & watch for live changes
+		if (st.theme !== 'auto')
+			this._root.setAttribute('data-tm-theme', st.theme);
 		this.syncTheme(false);
 		this.watchHostTheme();
 
@@ -2007,10 +2050,15 @@ return view.extend({
 			new ResizeObserver(onResize).observe(this._root);
 		}
 
-		// Take a fast second sample after 350ms so CPU % appears right away, then start 1s polling
+		// Re-sync theme once DOM & host stylesheets finish painting, then start polling
+		window.setTimeout(function() {
+			if (self.state.theme === 'auto')
+				self.syncTheme(true);
+		}, 120);
+
 		window.setTimeout(function() {
 			self.pollNow().then(function() {
-				self.configurePolling(1);
+				self.configurePolling(self.state.intervalSec || 1);
 			});
 		}, 350);
 
