@@ -869,7 +869,7 @@ return view.extend({
 
 			dom.content(detail, [
 				E('div', { 'class': 'tm-detail-header' }, [
-					E('h2', { 'class': 'tm-detail-title' }, _('CPU')),
+					E('div', { 'class': 'tm-detail-title' }, _('CPU')),
 					E('div', { 'class': 'tm-detail-subtitle' }, subtitle)
 				]),
 				E('div', { 'class': 'tm-toolbar' }, [
@@ -959,7 +959,7 @@ return view.extend({
 
 			dom.content(detail, [
 				E('div', { 'class': 'tm-detail-header' }, [
-					E('h2', { 'class': 'tm-detail-title' }, _('Memory')),
+					E('div', { 'class': 'tm-detail-title' }, _('Memory')),
 					E('div', { 'class': 'tm-detail-subtitle', 'id': 'tm-mem-total-hdr' }, formatBytesKB(mem.total_kb))
 				]),
 				E('div', { 'class': 'tm-chart-section' }, [
@@ -1056,7 +1056,7 @@ return view.extend({
 
 			dom.content(detail, [
 				E('div', { 'class': 'tm-detail-header' }, [
-					E('h2', { 'class': 'tm-detail-title' }, _('Network') + ' · ' + ifname),
+					E('div', { 'class': 'tm-detail-title' }, _('Network') + ' · ' + ifname),
 					E('div', { 'class': 'tm-detail-subtitle', 'id': 'tm-net-state-hdr' }, '--')
 				]),
 				E('div', { 'class': 'tm-chart-section' }, [
@@ -1668,11 +1668,17 @@ return view.extend({
 		this._root = E('div', { 'class': 'tm-root' }, [
 			E('div', { 'class': 'tm-titlebar' }, [
 				E('div', { 'class': 'tm-titlebar-left' }, [
-					E('span', { 'class': 'tm-app-icon' }, [
-						svgEl([ 'M3 13h3l2.5-6 4 11 2.5-5H21' ])
+					E('div', { 'class': 'tm-title-brand' }, [
+						E('span', { 'class': 'tm-app-icon' }, [
+							svgEl([ 'M3 13h3l2.5-6 4 11 2.5-5H21' ])
+						]),
+						E('span', { 'class': 'tm-title' }, _('Task Manager'))
 					]),
-					E('h3', { 'class': 'tm-title' }, _('Task Manager')),
-					E('span', { 'class': 'tm-host-badge' }, (ci.hostname || 'OpenWrt') + (ci.arch ? (' · ' + ci.arch) : ''))
+					E('span', { 'class': 'tm-title-sep' }),
+					E('div', { 'class': 'tm-host-badge', 'title': (ci.hostname || 'OpenWrt') + (ci.arch ? (' · ' + ci.arch) : '') }, [
+						E('span', { 'class': 'tm-host-name' }, ci.hostname || 'OpenWrt'),
+						ci.arch ? E('span', { 'class': 'tm-host-arch' }, ci.arch) : ''
+					])
 				]),
 				E('div', { 'class': 'tm-titlebar-controls' }, [
 					E('span', { 'class': 'tm-control-label' }, [
