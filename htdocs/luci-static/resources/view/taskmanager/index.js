@@ -653,23 +653,31 @@ return view.extend({
 		ctx.restore();
 	},
 
-	formatCpuSidebarSub: function() {
+	getEffectiveOverallFreqKhz: function() {
 		var st = this.state;
 		var ci = (st.latestStats && st.latestStats.cpu_info) ? st.latestStats.cpu_info : {};
 		var ct = st.latestClusters;
-		var pct = Math.round(st.latestCpuDelta.total) + '%';
-		if (ct && ct.isHetero && ct.clusters.length >= 2) {
-			var parts = [];
+		if (ct && ct.clusters && ct.clusters.length > 0) {
+			var sum = 0;
+			var cnt = 0;
 			for (var i = 0; i < ct.clusters.length; i++) {
 				var c = ct.clusters[i];
-				parts.push(clusterRoleText(c.role) + ' ' + formatFreqShort(c.eff_khz));
+				var w = (c.cpus && c.cpus.length > 0) ? c.cpus.length : 1;
+				if (c.eff_khz > 0) {
+					sum += c.eff_khz * w;
+					cnt += w;
+				}
 			}
-			return pct + ' · ' + parts.join(' / ');
+			if (cnt > 0)
+				return Math.round(sum / cnt);
 		}
-		var freq = (ct && ct.clusters.length === 1 && ct.clusters[0].eff_khz > 0)
-			? ct.clusters[0].eff_khz
-			: ci.freq_cur_khz;
-		return pct + '  ' + formatFreq(freq);
+		return ci.freq_cur_khz || 0;
+	},
+
+	formatCpuSidebarSub: function() {
+		var st = this.state;
+		var pct = Math.round(st.latestCpuDelta.total) + '%';
+		return pct + '  ' + formatFreq(this.getEffectiveOverallFreqKhz());
 	},
 
 	buildSidebar: function() {
@@ -1386,26 +1394,7 @@ return view.extend({
 			var ci = data.cpu_info || {};
 			var ct = st.latestClusters || { clusters: [], isHetero: false, coreFreqMap: {} };
 			setText('tm-kpi-util', Math.round(d.total) + '%');
-
-			var speedEl = document.getElementById('tm-kpi-speed');
-			if (speedEl) {
-				if (ct.isHetero && ct.clusters.length > 1) {
-					var lines = [];
-					for (var ciIdx = 0; ciIdx < ct.clusters.length; ciIdx++) {
-						var clItem = ct.clusters[ciIdx];
-						lines.push(E('div', { 'class': 'tm-speed-cluster-line' }, [
-							E('span', { 'class': 'tm-core-role ' + clItem.role }, clusterRoleText(clItem.role)),
-							E('span', { 'class': 'tm-speed-cluster-val' }, formatFreq(clItem.eff_khz))
-						]));
-					}
-					dom.content(speedEl, lines);
-				} else {
-					var singleKhz = (ct.clusters.length === 1 && ct.clusters[0].eff_khz > 0)
-						? ct.clusters[0].eff_khz
-						: ci.freq_cur_khz;
-					speedEl.textContent = formatFreq(singleKhz);
-				}
-			}
+			setText('tm-kpi-speed', formatFreq(this.getEffectiveOverallFreqKhz()));
 
 			setText('tm-kpi-procs', String(data.procs_total || 0));
 			setText('tm-kpi-threads', String(data.threads_total || 0));
