@@ -85,9 +85,9 @@
 	flex-shrink: 0;
 }
 
-/* Dark theme via system preference, LuCI dark themes, or manual toggle */
+/* Dark theme via effective theme (Argon / LuCI / OS auto-sync) or manual toggle */
 @media (prefers-color-scheme: dark) {
-	.tm-root:not([data-tm-theme="light"]) {
+	html:not([data-argon-mode="light"]) .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="light"]) {
 		--tm-bg: #202020;
 		--tm-rail-bg: #1c1c1c;
 		--tm-surface: #272727;
@@ -116,9 +116,11 @@
 	}
 }
 
+.tm-root[data-tm-effective-theme="dark"],
 .tm-root[data-tm-theme="dark"],
-[data-darkmode="true"] .tm-root:not([data-tm-theme="light"]),
-body.dark .tm-root:not([data-tm-theme="light"]) {
+html[data-argon-mode="dark"] .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="light"]),
+[data-darkmode="true"] .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="light"]),
+body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="light"]) {
 	--tm-bg: #202020;
 	--tm-rail-bg: #1c1c1c;
 	--tm-surface: #272727;

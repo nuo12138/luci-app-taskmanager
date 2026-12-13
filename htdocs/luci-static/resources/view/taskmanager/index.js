@@ -1668,12 +1668,107 @@ return view.extend({
 		}
 	},
 
+	detectHostDarkMode: function() {
+		var docEl = document.documentElement;
+		var body = document.body;
+		var sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+		// 1. Modern luci-theme-argon (jerrykuku/luci-theme-argon)
+		var argonMode = docEl ? docEl.getAttribute('data-argon-mode') : null;
+		if (argonMode === 'dark') return true;
+		if (argonMode === 'light') return false;
+		if (argonMode === 'normal') return sysDark;
+
+		// 2. Standard LuCI / generic theme attributes
+		var dm = (docEl && docEl.getAttribute('data-darkmode')) || (body && body.getAttribute('data-darkmode'));
+		if (dm === 'true' || dm === '1' || dm === 'dark') return true;
+		if (dm === 'false' || dm === '0' || dm === 'light') return false;
+
+		var dt = (docEl && docEl.getAttribute('data-theme')) || (body && body.getAttribute('data-theme'));
+		if (dt === 'dark') return true;
+		if (dt === 'light') return false;
+
+		if ((docEl && docEl.classList.contains('dark')) || (body && body.classList.contains('dark')))
+			return true;
+
+		// 3. Classic luci-theme-argon (v2.3.x using argon/css/dark.css)
+		var links = document.querySelectorAll('link[rel="stylesheet"]');
+		var hasArgon = false;
+		var darkCssLink = null;
+		for (var i = 0; i < links.length; i++) {
+			var href = (links[i].getAttribute('href') || '').toLowerCase();
+			if (href.indexOf('/argon/') >= 0) hasArgon = true;
+			if (href.indexOf('dark.css') >= 0) darkCssLink = links[i];
+		}
+		if (darkCssLink) {
+			var media = (darkCssLink.getAttribute('media') || '').trim();
+			if (!media || media === 'all' || media === 'screen')
+				return true;
+			if (window.matchMedia)
+				return window.matchMedia(media).matches;
+		} else if (hasArgon) {
+			return false;
+		}
+
+		// 4. Fallback: inspect computed page background luminance (catches any custom dark theme)
+		var probe = document.querySelector('.main-right') || document.getElementById('maincontent') || body;
+		if (probe && window.getComputedStyle) {
+			var bg = getComputedStyle(probe).backgroundColor || '';
+			var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/);
+			if (m && (m[4] == null || parseFloat(m[4]) > 0.2)) {
+				var lum = (0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10)) / 255;
+				if (lum < 0.4) return true;
+				if (lum > 0.65) return false;
+			}
+		}
+
+		return sysDark;
+	},
+
 	isDarkActive: function() {
-		if (!this._root) return false;
-		var t = this._root.getAttribute('data-tm-theme');
-		if (t === 'dark') return true;
-		if (t === 'light') return false;
-		return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+		var st = this.state;
+		if (st.theme === 'dark') return true;
+		if (st.theme === 'light') return false;
+		return this.detectHostDarkMode();
+	},
+
+	syncTheme: function(repaint) {
+		if (!this._root) return;
+		var dark = this.isDarkActive();
+		var next = dark ? 'dark' : 'light';
+		var prev = this._root.getAttribute('data-tm-effective-theme');
+		this._root.setAttribute('data-tm-effective-theme', next);
+		if (repaint && prev !== next) {
+			this.updateSidebarData();
+			this.paintDetailCharts();
+			if (this.state.resource === 'processes')
+				this.renderProcessesTable();
+		}
+	},
+
+	watchHostTheme: function() {
+		var self = this;
+		var onThemeChange = function() {
+			if (self.state.theme === 'auto')
+				self.syncTheme(true);
+		};
+
+		if (window.matchMedia) {
+			var mq = window.matchMedia('(prefers-color-scheme: dark)');
+			if (mq.addEventListener)
+				mq.addEventListener('change', onThemeChange);
+			else if (mq.addListener)
+				mq.addListener(onThemeChange);
+		}
+
+		if (typeof MutationObserver === 'function') {
+			var obs = new MutationObserver(onThemeChange);
+			var opts = { attributes: true, attributeFilter: [ 'data-argon-mode', 'data-darkmode', 'data-theme', 'class', 'style' ] };
+			if (document.documentElement)
+				obs.observe(document.documentElement, opts);
+			if (document.body)
+				obs.observe(document.body, opts);
+		}
 	},
 
 	pollNow: function() {
@@ -1770,6 +1865,7 @@ return view.extend({
 					self._root.removeAttribute('data-tm-theme');
 				else
 					self._root.setAttribute('data-tm-theme', st.theme);
+				self.syncTheme(false);
 				self.updateSidebarData();
 				self.paintDetailCharts();
 				if (st.resource === 'processes')
@@ -1893,6 +1989,10 @@ return view.extend({
 				])
 			])
 		]);
+
+		// Sync initial theme with Argon / host LuCI theme & watch for live changes
+		this.syncTheme(false);
+		this.watchHostTheme();
 
 		// Build initial performance views & schedule immediate delta sample
 		this.buildSidebar();
