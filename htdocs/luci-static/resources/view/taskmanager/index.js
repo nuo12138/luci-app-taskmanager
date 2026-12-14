@@ -318,7 +318,7 @@ return view.extend({
 			var link = E('link', {
 				id: id,
 				rel: 'stylesheet',
-				href: L.resource('view/taskmanager/taskmanager.css') + '?v=1.4.1'
+				href: L.resource('view/taskmanager/taskmanager.css') + '?v=1.4.2'
 			});
 			document.head.appendChild(link);
 		}
@@ -1651,8 +1651,8 @@ return view.extend({
 						])
 					]),
 					E('td', { 'class': 'num tm-col-pid' }, String(p.pid)),
-					E('td', { 'class': 'tm-col-user', 'title': p.user || '' }, p.user || '--'),
-					E('td', { 'class': 'center tm-col-state' }, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
+					E('td', { 'class': 'num tm-col-user', 'title': p.user || '' }, p.user || '--'),
+					E('td', { 'class': 'num tm-col-state' }, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
 					E('td', {
 						'class': 'num tm-col-cpu tm-metric-cell',
 						'style': heatBg(p.cpu_pct, isDark) ? ('background:' + heatBg(p.cpu_pct, isDark)) : ''
@@ -2013,8 +2013,8 @@ return view.extend({
 						E('tr', {}, [
 							makeTh(_('Name'), 'name', '', 'tm-col-name'),
 							makeTh(_('PID'), 'pid', 'num', 'tm-col-pid'),
-							makeTh(_('User'), 'user', '', 'tm-col-user'),
-							makeTh(_('Status'), 'state', 'center', 'tm-col-state'),
+							makeTh(_('User'), 'user', 'num', 'tm-col-user'),
+							makeTh(_('Status'), 'state', 'num', 'tm-col-state'),
 							makeTh(_('CPU'), 'cpu', 'num', 'tm-col-cpu', 'tm-th-cpu-pct'),
 							makeTh(_('Memory'), 'mem', 'num', 'tm-col-mem', 'tm-th-mem-pct'),
 							makeTh(_('Threads'), 'threads', 'num', 'tm-col-threads'),

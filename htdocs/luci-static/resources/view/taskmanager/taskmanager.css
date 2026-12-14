@@ -1001,16 +1001,6 @@ body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="li
 	text-align: center;
 }
 
-.tm-proc-table tbody td.tm-col-pid,
-.tm-proc-table thead th.tm-col-pid {
-	padding-right: 16px;
-}
-
-.tm-proc-table tbody td.tm-col-user,
-.tm-proc-table thead th.tm-col-user {
-	padding-left: 14px;
-}
-
 .tm-proc-table tbody tr {
 	cursor: pointer;
 	transition: background 0.1s;
