@@ -433,6 +433,7 @@ body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="li
 	gap: 6px;
 	overflow-y: auto;
 	max-height: 760px;
+	scrollbar-width: thin;
 	background: var(--tm-bg);
 }
 
@@ -440,6 +441,7 @@ body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="li
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	flex-shrink: 0;
 	padding: 8px 10px !important;
 	height: auto !important;
 	min-height: 0;

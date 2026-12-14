@@ -504,6 +504,14 @@ function read_network() {
 		if (length(f) < 10)
 			continue;
 
+		let rx_bytes = safe_int(f[0]);
+		let tx_bytes = safe_int(f[8]);
+
+		// Skip idle kernel placeholder/stub virtual interfaces (keep them if they actually carry traffic)
+		if (rx_bytes == 0 && tx_bytes == 0
+			&& match(name, /^(dummy|teql|sit|tunl|ip6tnl|ip6gre|gre|gretap|erspan)[0-9]*$/))
+			continue;
+
 		let operstate = read_trimmed('/sys/class/net/' + name + '/operstate') ?? 'unknown';
 		let speed_s = read_trimmed('/sys/class/net/' + name + '/speed');
 		let speed_mbps = speed_s ? safe_int(speed_s) : 0;
@@ -512,9 +520,9 @@ function read_network() {
 
 		push(ifaces, {
 			name: name,
-			rx_bytes: safe_int(f[0]),
+			rx_bytes: rx_bytes,
 			rx_packets: safe_int(f[1]),
-			tx_bytes: safe_int(f[8]),
+			tx_bytes: tx_bytes,
 			tx_packets: safe_int(f[9]),
 			operstate: operstate,
 			speed_mbps: speed_mbps
