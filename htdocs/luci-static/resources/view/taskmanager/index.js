@@ -60,7 +60,7 @@ function clusterRoleText(role) {
 	if (role === 'big') return _('Big');
 	if (role === 'little') return _('Little');
 	if (role === 'mid') return _('Mid');
-	return _('CPU');
+	return 'CPU';
 }
 
 function computeClusterTelemetry(prevClusters, curClusters) {
@@ -318,7 +318,7 @@ return view.extend({
 			var link = E('link', {
 				id: id,
 				rel: 'stylesheet',
-				href: L.resource('view/taskmanager/taskmanager.css') + '?v=1.4.4'
+				href: L.resource('view/taskmanager/taskmanager.css') + '?v=1.4.5'
 			});
 			document.head.appendChild(link);
 		}
@@ -762,7 +762,7 @@ return view.extend({
 		};
 
 		cards.push(makeCard(
-			'cpu', 'cpu', _('CPU'),
+			'cpu', 'cpu', 'CPU',
 			this.formatCpuSidebarSub()
 		));
 		cards.push(makeCard(
@@ -1080,7 +1080,7 @@ return view.extend({
 
 			dom.content(detail, [
 				E('div', { 'class': 'tm-detail-header' }, [
-					E('div', { 'class': 'tm-detail-title' }, _('CPU')),
+					E('div', { 'class': 'tm-detail-title' }, 'CPU'),
 					E('div', { 'class': 'tm-detail-subtitle' }, subtitle)
 				]),
 				E('div', { 'class': 'tm-toolbar' }, [
@@ -2015,7 +2015,7 @@ return view.extend({
 							makeTh(_('PID'), 'pid', 'num', 'tm-col-pid'),
 							makeTh(_('User'), 'user', 'num', 'tm-col-user'),
 							makeTh(_('Status'), 'state', 'num', 'tm-col-state'),
-							makeTh(_('CPU'), 'cpu', 'num', 'tm-col-cpu', 'tm-th-cpu-pct'),
+							makeTh('CPU', 'cpu', 'num', 'tm-col-cpu', 'tm-th-cpu-pct'),
 							makeTh(_('Memory'), 'mem', 'num', 'tm-col-mem', 'tm-th-mem-pct'),
 							makeTh(_('Threads'), 'threads', 'num', 'tm-col-threads'),
 							E('th', { 'class': 'num tm-col-core' }, [
