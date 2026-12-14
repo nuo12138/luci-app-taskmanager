@@ -1,6 +1,6 @@
 'use strict';
 
-import { readfile, lsdir } from 'fs';
+import { readfile, lsdir, popen } from 'fs';
 
 function safe_int(val) {
 	if (val == null)
@@ -153,6 +153,76 @@ function read_proc_stat() {
 	return { total, cores, ctxt, intr, procs_running, procs_blocked };
 }
 
+// Cached fixed-clock CPU frequency fallback for MIPS / fixed-clock SoCs without cpufreq
+let fixed_freq_checked = false;
+let fixed_freq_khz = 0;
+
+function detect_fixed_cpu_freq_khz() {
+	if (fixed_freq_checked)
+		return fixed_freq_khz;
+	fixed_freq_checked = true;
+
+	// 1. Common Clock Framework debugfs (/sys/kernel/debug/clk/cpu*/clk_rate in Hz)
+	let clk_paths = [
+		'/sys/kernel/debug/clk/cpu/clk_rate',
+		'/sys/kernel/debug/clk/cpu_clk/clk_rate',
+		'/sys/kernel/debug/clk/cpuclk/clk_rate',
+		'/sys/kernel/debug/clk/cpuss/clk_rate'
+	];
+	for (let p in clk_paths) {
+		let s = read_trimmed(p);
+		if (s && match(s, /^[0-9]+$/)) {
+			let hz = safe_int(s);
+			if (hz >= 10000000 && hz <= 10000000000) {
+				fixed_freq_khz = int(hz / 1000);
+				return fixed_freq_khz;
+			}
+		}
+	}
+
+	// 2. Device Tree binary clock-frequency (4-byte or 8-byte big-endian Hz)
+	let dt_paths = [
+		'/proc/device-tree/cpus/cpu@0/clock-frequency',
+		'/sys/firmware/devicetree/base/cpus/cpu@0/clock-frequency'
+	];
+	for (let p in dt_paths) {
+		let raw = readfile(p, 16);
+		if (raw && (length(raw) == 4 || length(raw) == 8)) {
+			let off = length(raw) == 8 ? 4 : 0;
+			let hz = (ord(raw, off) << 24)
+				| (ord(raw, off + 1) << 16)
+				| (ord(raw, off + 2) << 8)
+				| ord(raw, off + 3);
+			if (hz >= 10000000 && hz <= 10000000000) {
+				fixed_freq_khz = int(hz / 1000);
+				return fixed_freq_khz;
+			}
+		}
+	}
+
+	// 3. Boot kernel log fallback (e.g., MT7628 "CPU Clock: 580MHz", ath79 "Clocks: CPU:775.000MHz")
+	let pipe = popen('dmesg', 'r');
+	if (pipe) {
+		let log = pipe.read('all');
+		pipe.close();
+		if (log) {
+			for (let line in split(log, '\n')) {
+				let m = match(line, /CPU[ \t]*Clock[ \t]*:?[ \t]*([0-9]+(\.[0-9]+)?)[ \t]*MHz/i)
+					?? match(line, /Clocks:.*CPU[ \t]*:?[ \t]*([0-9]+(\.[0-9]+)?)[ \t]*MHz/i);
+				if (m) {
+					let khz = int(+m[1] * 1000);
+					if (khz == khz && khz >= 10000 && khz <= 10000000) {
+						fixed_freq_khz = khz;
+						return fixed_freq_khz;
+					}
+				}
+			}
+		}
+	}
+
+	return 0;
+}
+
 function read_time_in_state(path) {
 	let txt = readfile(path);
 	if (!txt)
@@ -294,9 +364,22 @@ function read_cpu_frequencies(core_count) {
 		}
 	}
 
+	// Final fallback for fixed-clock MIPS / ARM routers without cpufreq or "cpu MHz"
+	if (cnt_cur == 0) {
+		let fixed = detect_fixed_cpu_freq_khz();
+		if (fixed > 0) {
+			for (let i = 0; i < core_count; i++)
+				per_core[i] = fixed;
+			sum_cur = fixed * core_count;
+			cnt_cur = core_count;
+			if (max_khz == 0)
+				max_khz = fixed;
+		}
+	}
+
 	return {
 		cur_khz: cnt_cur > 0 ? int(sum_cur / cnt_cur) : 0,
-		max_khz: max_khz,
+		max_khz: max_khz > 0 ? max_khz : (cnt_cur > 0 ? int(sum_cur / cnt_cur) : 0),
 		per_core_khz: per_core,
 		clusters: clusters
 	};

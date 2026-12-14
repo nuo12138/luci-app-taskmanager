@@ -146,6 +146,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -153,7 +155,7 @@ jobs:
           path: dist-release
           merge-multiple: true
 
-      - name: Generate checksums & tag info
+      - name: Generate checksums & release body
         id: rel
         run: |
           VER="$(tr -d '[:space:]' < VERSION)"
@@ -168,29 +170,39 @@ jobs:
           ls -lh dist-release/
           cat dist-release/sha256sums.txt
 
+          TAG_NOTES="$(git tag -l --format='%(contents)' "${TAG}" || true)"
+          {
+            echo "仿 Windows 11 任务管理器风格的 OpenWrt LuCI 实时监控插件（全架构通用 \`all\`，内置简体中文语言包）。"
+            if [ -n "${TAG_NOTES}" ]; then
+              echo ""
+              echo "### 本次更新内容"
+              echo "${TAG_NOTES}"
+            fi
+            echo ""
+            echo "### 安装命令"
+            echo ""
+            echo "**OpenWrt 24.10 / ImmortalWrt (\`.ipk\` / \`opkg\`)**："
+            echo '```sh'
+            echo "opkg install /tmp/luci-app-taskmanager_*_all.ipk"
+            echo '```'
+            echo ""
+            echo "**OpenWrt 25.x (\`.apk\` / \`apk\`)**："
+            echo '```sh'
+            echo "apk add --allow-untrusted /tmp/luci-app-taskmanager-*.apk"
+            echo '```'
+            echo ""
+            echo "安装完成后刷新 LuCI 网页，进入 **状态 (Status) → 任务管理器 (Task Manager)** 即可使用。"
+          } > dist-release/RELEASE_BODY.md
+          cat dist-release/RELEASE_BODY.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: luci-app-taskmanager ${{ steps.rel.outputs.tag }} (IPK + APK)
           generate_release_notes: true
+          body_path: dist-release/RELEASE_BODY.md
           files: |
             dist-release/*.ipk
             dist-release/*.apk
             dist-release/sha256sums.txt
-          body: |
-            仿 Windows 11 任务管理器风格的 OpenWrt LuCI 实时监控插件（全架构通用 `all`，内置简体中文语言包）。
-
-            ### 安装命令
-
-            **OpenWrt 24.10 / ImmortalWrt (`.ipk` / `opkg`)**：
-            ```sh
-            opkg install /tmp/luci-app-taskmanager_*_all.ipk
-            ```
-
-            **OpenWrt 25.x (`.apk` / `apk`)**：
-            ```sh
-            apk add --allow-untrusted /tmp/luci-app-taskmanager-*.apk
-            ```
-
-            安装完成后刷新 LuCI 网页，进入 **状态 (Status) → 任务管理器 (Task Manager)** 即可使用。
