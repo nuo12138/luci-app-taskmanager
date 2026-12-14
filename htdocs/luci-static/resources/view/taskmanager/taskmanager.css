@@ -981,15 +981,15 @@ body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="li
 	color: var(--tm-accent);
 }
 
-/* Balanced Win11 fixed column widths */
-.tm-col-name    { width: auto; }
-.tm-col-pid     { width: 76px; }
-.tm-col-user    { width: 92px; }
-.tm-col-state   { width: 88px; }
-.tm-col-cpu     { width: 112px; }
-.tm-col-mem     { width: 120px; }
-.tm-col-threads { width: 74px; }
-.tm-col-core    { width: 82px; }
+/* Balanced Win11 proportional column widths (Name ~1/3) */
+.tm-col-name    { width: 30%; }
+.tm-col-pid     { width: 9%; }
+.tm-col-user    { width: 10%; }
+.tm-col-state   { width: 10%; }
+.tm-col-cpu     { width: 13%; }
+.tm-col-mem     { width: 13%; }
+.tm-col-threads { width: 7%; }
+.tm-col-core    { width: 8%; }
 
 .tm-proc-table thead th.num,
 .tm-proc-table tbody td.num {
@@ -1199,9 +1199,10 @@ body.dark .tm-root:not([data-tm-theme="light"]):not([data-tm-effective-theme="li
 	.tm-col-core {
 		display: none !important;
 	}
-	.tm-col-pid { width: 56px; }
-	.tm-col-cpu { width: 72px; }
-	.tm-col-mem { width: 78px; }
+	.tm-col-name { width: 44%; }
+	.tm-col-pid  { width: 14%; }
+	.tm-col-cpu  { width: 20%; }
+	.tm-col-mem  { width: 22%; }
 	.tm-proc-table thead th,
 	.tm-proc-table tbody td {
 		padding: 7px 6px;
