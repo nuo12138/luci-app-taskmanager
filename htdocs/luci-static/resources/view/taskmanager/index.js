@@ -1633,6 +1633,10 @@ return view.extend({
 				if (p.state === 'R') badgeCls += ' running';
 				else if (p.state === 'Z') badgeCls += ' zombie';
 
+				var iconCls = 'tm-proc-dot';
+				if (p.is_kernel) iconCls += ' kernel';
+				else if (p.state === 'R') iconCls += ' running';
+
 				rows.push(E('tr', {
 					'class': isSel ? 'selected' : '',
 					'click': function() {
@@ -1640,18 +1644,21 @@ return view.extend({
 						self.renderProcessesTable();
 					}
 				}, [
-					E('td', {}, [
-						E('div', { 'class': 'tm-proc-name-cell', 'title': p.cmdline }, p.name)
+					E('td', { 'class': 'tm-col-name' }, [
+						E('div', { 'class': 'tm-proc-name-cell', 'title': p.cmdline }, [
+							E('span', { 'class': iconCls }),
+							E('span', { 'class': 'tm-proc-name-text' }, p.name)
+						])
 					]),
-					E('td', { 'class': 'num' }, String(p.pid)),
-					E('td', { 'class': 'tm-col-user' }, p.user || '--'),
-					E('td', { 'class': 'tm-col-state' }, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
+					E('td', { 'class': 'num tm-col-pid' }, String(p.pid)),
+					E('td', { 'class': 'tm-col-user', 'title': p.user || '' }, p.user || '--'),
+					E('td', { 'class': 'center tm-col-state' }, [ E('span', { 'class': badgeCls }, stateLabels[p.state] || p.state) ]),
 					E('td', {
-						'class': 'num',
+						'class': 'num tm-col-cpu tm-metric-cell',
 						'style': heatBg(p.cpu_pct, isDark) ? ('background:' + heatBg(p.cpu_pct, isDark)) : ''
 					}, p.cpu_pct.toFixed(1) + '%'),
 					E('td', {
-						'class': 'num',
+						'class': 'num tm-col-mem tm-metric-cell',
 						'style': heatBg(p.mem_pct, isDark) ? ('background:' + heatBg(p.mem_pct, isDark)) : ''
 					}, formatBytesKB(p.rss_kb)),
 					E('td', { 'class': 'num tm-col-threads' }, String(p.threads)),
@@ -1667,6 +1674,17 @@ return view.extend({
 			])
 		]);
 
+		// Update Win11 live header percentages (CPU % and Memory %)
+		var thCpu = document.getElementById('tm-th-cpu-pct');
+		if (thCpu) thCpu.textContent = Math.round(st.latestCpuDelta.total) + '%';
+		var thMem = document.getElementById('tm-th-mem-pct');
+		if (thMem && st.latestStats && st.latestStats.memory) {
+			var mm = st.latestStats.memory;
+			var mUsed = Math.max(0, (mm.total_kb || 0) - (mm.available_kb || 0));
+			var mPct = mm.total_kb > 0 ? Math.round((mUsed / mm.total_kb) * 100) : 0;
+			thMem.textContent = mPct + '%';
+		}
+
 		// Update summary & sort indicators
 		var sumEl = document.getElementById('tm-proc-summary');
 		if (sumEl) {
@@ -1677,8 +1695,10 @@ return view.extend({
 		var ths = this._procViewEl ? this._procViewEl.querySelectorAll('th[data-sort]') : [];
 		for (var t = 0; t < ths.length; t++) {
 			var k = ths[t].getAttribute('data-sort');
+			var isCur = (k === st.sortBy);
+			ths[t].classList.toggle('sorted', isCur);
 			var arrow = ths[t].querySelector('.tm-sort-arrow');
-			if (arrow) arrow.textContent = (k === st.sortBy) ? (st.sortDesc ? ' ▼' : ' ▲') : '';
+			if (arrow) arrow.textContent = isCur ? (st.sortDesc ? ' ▾' : ' ▴') : '';
 		}
 
 		// Update bottom detail bar
@@ -1923,10 +1943,29 @@ return view.extend({
 		this._detailEl = E('div', { 'class': 'tm-detail' });
 
 		// Processes tab DOM
-		var makeTh = function(label, sortKey, isNum, extraCls) {
-			var cls = (isNum ? 'num' : '') + (extraCls ? (' ' + extraCls) : '');
+		var makeTh = function(label, sortKey, alignCls, extraCls, kpiId) {
+			var cls = [ alignCls || '', extraCls || '', kpiId ? 'tm-th-has-kpi' : '' ].join(' ').trim();
+			var content;
+			if (kpiId) {
+				content = [
+					E('div', { 'class': 'tm-th-metric' }, [
+						E('span', { 'class': 'tm-th-kpi', 'id': kpiId }, '0%'),
+						E('span', { 'class': 'tm-th-lbl' }, [
+							label,
+							E('span', { 'class': 'tm-sort-arrow' })
+						])
+					])
+				];
+			} else {
+				content = [
+					E('span', { 'class': 'tm-th-lbl' }, [
+						label,
+						E('span', { 'class': 'tm-sort-arrow' })
+					])
+				];
+			}
 			return E('th', {
-				'class': cls.trim(),
+				'class': cls,
 				'data-sort': sortKey,
 				'click': function() {
 					if (st.sortBy === sortKey)
@@ -1937,10 +1976,7 @@ return view.extend({
 					}
 					self.renderProcessesTable();
 				}
-			}, [
-				label,
-				E('span', { 'class': 'tm-sort-arrow' })
-			]);
+			}, content);
 		};
 
 		this._procTbody = E('tbody');
@@ -1975,14 +2011,16 @@ return view.extend({
 				E('table', { 'class': 'tm-proc-table' }, [
 					E('thead', {}, [
 						E('tr', {}, [
-							makeTh(_('Name'), 'name', false),
-							makeTh(_('PID'), 'pid', true),
-							makeTh(_('User'), 'user', false, 'tm-col-user'),
-							makeTh(_('Status'), 'state', false, 'tm-col-state'),
-							makeTh(_('CPU'), 'cpu', true),
-							makeTh(_('Memory'), 'mem', true),
-							makeTh(_('Threads'), 'threads', true, 'tm-col-threads'),
-							E('th', { 'class': 'num tm-col-core' }, _('Core'))
+							makeTh(_('Name'), 'name', '', 'tm-col-name'),
+							makeTh(_('PID'), 'pid', 'num', 'tm-col-pid'),
+							makeTh(_('User'), 'user', '', 'tm-col-user'),
+							makeTh(_('Status'), 'state', 'center', 'tm-col-state'),
+							makeTh(_('CPU'), 'cpu', 'num', 'tm-col-cpu', 'tm-th-cpu-pct'),
+							makeTh(_('Memory'), 'mem', 'num', 'tm-col-mem', 'tm-th-mem-pct'),
+							makeTh(_('Threads'), 'threads', 'num', 'tm-col-threads'),
+							E('th', { 'class': 'num tm-col-core' }, [
+								E('span', { 'class': 'tm-th-lbl' }, _('CPU Core'))
+							])
 						])
 					]),
 					this._procTbody

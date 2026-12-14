@@ -223,6 +223,9 @@ msgstr ""
 msgid "Core"
 msgstr ""
 
+msgid "CPU Core"
+msgstr ""
+
 msgid "Running"
 msgstr ""
 
